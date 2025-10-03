@@ -46,10 +46,50 @@ def get_log(repo_path, count=20):
     return run_git_command(['log', '--oneline', '--decorate', f'-n{count}'], repo_path)
 
 def checkout(repo_path, ref_name):
-    """Performs git checkout <ref_name>."""
+    """Performs git checkout <ref_name>.
+
+    If the ref corresponds to a remote branch without a matching local branch,
+    a new local branch tracking the remote is created automatically.
+    """
+
+    if not ref_name:
+        return "", "Reference name must be provided for checkout.", 1
+
+    sanitized_ref = ref_name.strip().strip("'\"")
+
+    # Normalise remote branch prefixes such as "remotes/origin/feature"
+    if sanitized_ref.startswith('remotes/'):
+        sanitized_ref = sanitized_ref[len('remotes/'):]
+
+    # Ignore symbolic refs such as "origin/HEAD -> origin/main"
+    if ' -> ' in sanitized_ref:
+        sanitized_ref = sanitized_ref.split(' -> ')[0].strip()
+
+    remote_name = None
+    branch_name = None
+
+    if '/' in sanitized_ref:
+        potential_remote, potential_branch = sanitized_ref.split('/', 1)
+        remotes_out, _, remotes_rc = run_git_command(['remote'], repo_path)
+        remotes = [r.strip() for r in remotes_out.split('\n') if r.strip()] if remotes_rc == 0 else []
+        if potential_remote in remotes and potential_branch:
+            remote_name = potential_remote
+            branch_name = potential_branch
+
+    if remote_name and branch_name:
+        # Check if the local branch already exists
+        branch_out, _, branch_rc = run_git_command(['branch', '--list', branch_name], repo_path)
+        branch_exists = branch_rc == 0 and branch_out.strip()
+
+        if branch_exists:
+            return run_git_command(['checkout', branch_name], repo_path)
+
+        # Create a new branch that tracks the remote branch automatically
+        return run_git_command(['checkout', '-b', branch_name, '--track', f'{remote_name}/{branch_name}'], repo_path)
+
     # Sanitize ref_name to prevent command injection if it were ever directly from user input without validation
     # Although in our case, we'll likely be selecting from known branches/tags
-    safe_ref_name = shlex.quote(ref_name)
+    safe_ref_name = shlex.quote(sanitized_ref)
     return run_git_command(['checkout', safe_ref_name], repo_path)
 
 def pull(repo_path):
