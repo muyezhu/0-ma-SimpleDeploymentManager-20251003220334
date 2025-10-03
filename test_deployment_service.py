@@ -76,13 +76,41 @@ class TestDeploymentServiceEndpoints(unittest.TestCase): # Renamed class
         self.assertEqual(data['stdout'], "fetch stdout")
 
     @patch('os.path.isdir', return_value=True)
-    @patch('git_utils.checkout')
-    def test_git_checkout_success(self, mock_checkout, mock_repo_is_dir):
-        mock_checkout.return_value = ("checkout stdout", "", 0)
+    @patch('git_utils.run_git_command')
+    def test_git_checkout_local_branch_success(self, mock_run_git, mock_repo_is_dir):
+        # This test checks out a LOCAL branch, so 'main' is not in the remote list.
+        mock_run_git.side_effect = [
+            ('origin/dev', '', 0), # Result for 'git for-each-ref...'
+            ('Switched to branch "main"', '', 0)  # Result for 'git checkout main'
+        ]
         response = self.app.post('/git/checkout', json={'ref': 'main'})
         self.assertEqual(response.status_code, 200)
         data = json.loads(response.data)
         self.assertEqual(data['message'], "Checkout to 'main' successful.")
+        
+        # Verify it checked for remotes, then ran 'checkout main'
+        self.assertEqual(mock_run_git.call_count, 2)
+        final_checkout_command = mock_run_git.call_args_list[1].args[0]
+        self.assertEqual(final_checkout_command, ['checkout', 'main'])
+
+    @patch('os.path.isdir', return_value=True)
+    @patch('git_utils.run_git_command')
+    def test_git_checkout_remote_branch_success(self, mock_run_git, mock_repo_is_dir):
+        # This test checks out a REMOTE branch.
+        # 'origin/feature-x' is in the list of remotes.
+        mock_run_git.side_effect = [
+            ('origin/main\norigin/feature-x', '', 0), # Result for 'git for-each-ref...'
+            ("Branch 'feature-x' set up to track remote branch 'feature-x' from 'origin'.", '', 0) # Result for 'git checkout feature-x'
+        ]
+        response = self.app.post('/git/checkout', json={'ref': 'origin/feature-x'})
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.data)
+        self.assertEqual(data['message'], "Checkout to 'origin/feature-x' successful.")
+
+        # Verify it checked for remotes, then ran 'checkout feature-x'
+        self.assertEqual(mock_run_git.call_count, 2)
+        final_checkout_command = mock_run_git.call_args_list[1].args[0]
+        self.assertEqual(final_checkout_command, ['checkout', 'feature-x'])
 
     @patch('os.path.isdir', return_value=True)
     def test_git_checkout_missing_ref(self, mock_repo_is_dir):

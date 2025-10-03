@@ -46,9 +46,30 @@ def get_log(repo_path, count=20):
     return run_git_command(['log', '--oneline', '--decorate', f'-n{count}'], repo_path)
 
 def checkout(repo_path, ref_name):
-    """Performs git checkout <ref_name>."""
-    # Sanitize ref_name to prevent command injection if it were ever directly from user input without validation
-    # Although in our case, we'll likely be selecting from known branches/tags
+    """
+    Performs git checkout <ref_name>.
+    If ref_name is a remote branch, it creates and checks out a local branch that tracks it.
+    """
+    # First, get a list of remote branches without the 'remotes/' prefix.
+    remotes_stdout, _, _ = run_git_command(['for-each-ref', '--format=%(refname:short)', 'refs/remotes'], repo_path)
+    remote_branches = remotes_stdout.split('\n')
+
+    if ref_name in remote_branches:
+        # This is a remote branch, e.g., 'origin/feature-x'.
+        # We want to create a local branch 'feature-x' that tracks it.
+        # 'git checkout <branch>' does this automatically if <branch> doesn't
+        # exist locally but 'origin/<branch>' (or other remote) does.
+        
+        # Extract local branch name. e.g., 'origin/feature/foo' -> 'feature/foo'
+        parts = ref_name.split('/')
+        if len(parts) > 1:
+            local_branch_name = '/'.join(parts[1:])
+            safe_local_branch_name = shlex.quote(local_branch_name)
+            # Perform checkout on the local branch name
+            return run_git_command(['checkout', local_branch_name], repo_path)
+
+    # If it's not a remote branch (or logic above fails), fall back to direct checkout.
+    # This handles local branches, tags, and commit hashes.
     safe_ref_name = shlex.quote(ref_name)
     return run_git_command(['checkout', safe_ref_name], repo_path)
 
